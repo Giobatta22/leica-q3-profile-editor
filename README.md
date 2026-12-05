@@ -10,6 +10,9 @@ A single-page web app for viewing and editing a Leica Q3 `settings.lcs` export. 
 3. Open it in the app, edit, and export `settings.lcs`.
 4. Copy it to the SD card root, then User Profile → Manage Profiles → Import Profiles.
 
+## Decoding unknown fields
+Open a baseline export, change one setting per profile on the camera, export again and load it under "Decode unknown settings". Save your labels as `labels.json` and replace the file in this repository to publish them with the site.
+
 ## Safety
 Importing edited files has not been tested on a camera. Change one value first and check every profile. Most field labels are unverified; each is marked with a confidence badge. The app keeps the loaded file and your labels in this browser's local storage. On a shared `github.io` account domain, other pages of the same account can read that storage.
 

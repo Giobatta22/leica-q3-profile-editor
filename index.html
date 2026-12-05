@@ -27,7 +27,10 @@ button,.file{cursor:pointer}.pri{background:var(--red);border-color:var(--red);c
   <div class="row"><label>Copy all of this from <select id="from"></select></label><button id="copy">Copy</button></div>
  </div>
  <div class="row"><select id="view"><option value="diff">Differ between profiles</option><option value="named">All with a label</option><option value="all">All settings</option><option value="changed">My edits</option><option value="cmp" hidden>Changed vs comparison file</option></select><input id="q" type="search" placeholder="Search label or code"></div>
- <details class="card"><summary>Decode an unknown setting</summary><p>1. Open your first export above. 2. Change one thing on the camera, save the profile, export again. 3. Load that new file here, then name the code that changed. Your names are kept in this browser.</p><label class="file">Load comparison file<input type="file" id="cmp"></label></details>
+ <details class="card"><summary>Decode unknown settings (up to 6 per export)</summary>
+ <p>1. Export from the camera and open that file above (the baseline).<br>2. On the camera, load profile 1, change <b>one</b> setting, and save it back to profile 1. Repeat with a different setting in each other profile.<br>3. Export again and load the new file here.<br>4. For each profile, type what you changed.</p>
+ <label class="file">Load new export<input type="file" id="cmp"></label><div id="wiz"></div>
+ <div class="row"><button id="lsave">Save my labels (.json)</button><label class="file">Load labels<input type="file" id="lload"></label></div></details>
  <div id="list"></div>
  <div class="card"><div class="row"><button class="pri" id="save">Export settings.lcs</button><button id="copytext">Copy file text</button><button id="revert">Revert all edits</button></div>
  <p id="msg" role="status"></p><p>Put the file, named exactly <code>settings.lcs</code>, in the SD card root, then User Profile → Manage Profiles → Import Profiles.</p></div>
@@ -668,7 +671,7 @@ const PTP={'5005':'White balance','500A':'Focus mode','500B':'Exposure metering'
 const GUESS={D103:'Video frame rate (×1000)',D0BF:'AF subject detection',D004:'Look / film style (related)',D69C:'Look / film style (related)'};
 const $=id=>document.getElementById(id);
 const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let doc=null,orig=null,other=null,mine=store.get('q3labels')||{},fileSig={};
+let doc=null,orig=null,other=null,mine=store.get('q3labels')||{},learned=store.get('q3values')||{},shared={labels:{},values:{}},fileSig={};
 function parse(text){
   const j=JSON.parse(text.replace(/^﻿/,''));
   if(!j||typeof j.Settings!=='object')throw Error('Not a Leica .lcs file');
@@ -687,16 +690,24 @@ const show=a=>a.join(', ');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const slotName=s=>s?(doc.vals[NAMEKEYS[s-1]]?.[0]||'Profile '+s):'Active';
 function info(k){const p=SCHEMA[k];
-  if(mine[k])return{l:mine[k],t:'you',n:'your label',o:null};
+  const name=mine[k]||shared.labels[k];
+  if(name){const m={...shared.values[k],...learned[k]},known=fileSig[k]&&fileSig[k].every(v=>v in m);
+    return{l:name,t:'you',n:mine[k]?'your label':'repo label',o:known?Object.entries(m).map(([v,t])=>[typeof orig.vals[k][0]==='number'?+v:v,t]):null,m}}
   const fits=p&&p.o&&fileSig[k]&&fileSig[k].every(v=>p.o.some(o=>String(o[0])===v));
   if(PTP[k])return{l:PTP[k],t:'std',n:'standard code',o:fits?p.o:null};
   if(GUESS[k])return{l:GUESS[k],t:'guess',n:'inferred',o:null};
   if(p){const bad=p.o&&!fits;return{l:p.l,t:bad?'bad':'proj',n:bad?'doubtful':'project label',o:fits?p.o:null}}
-  return{l:'Unknown setting',t:'unk',n:'unlabeled',o:null}}
+  return{l:'Unknown setting',t:'unk',n:'unlabeled',o:null,h:hint(k)}}
+const FPS=['23976','24000','25000','29970','47952','48000','50000','59940','100000','119880'];
+function hint(k){const v=fileSig[k]||[];if(!v.length)return'';
+  if(v.every(x=>FPS.includes(x)))return'Value type: looks like a frame rate (×1000).';
+  if(v.every(x=>/^[0-9A-F]{32}$/.test(x)))return'Value type: encoded 16-byte block.';
+  if(v.every(x=>x==='0'||x==='1'))return'Value type: only 0 or 1 here, possibly a switch.';
+  return''}
 function persist(){store.set('q3file',{o:orig.text,c:serialize(doc)})}
 function load(text,cur){const d=parse(text);orig=d;doc=parse(cur||text);other=null;
   fileSig={};for(const k of d.keys)fileSig[k]=d.vals[k].map(String);
-  $('view').querySelector('[value=cmp]').hidden=true;$('view').value='diff';$('app').hidden=false;
+  $('view').querySelector('[value=cmp]').hidden=true;$('view').value='diff';$('app').hidden=false;$('wiz').replaceChildren();
   $('status').textContent=d.camera+' · '+d.keys.length+' entries';slots();render()}
 function slots(){for(const id of['slot','from']){const e=$(id),v=e.value;e.replaceChildren(...[0,1,2,3,4,5,6].filter(s=>!s||doc.vals[NAMEKEYS[s-1]]).map(s=>new Option(s?s+'. '+slotName(s):'Active (slot 0)',s)));e.value=v||(id==='slot'?1:2)}
   const s=+$('slot').value;$('pname').value=s?slotName(s):'';$('pname').disabled=$('ren').disabled=!s}
@@ -708,7 +719,7 @@ function setVal(k,s,str){const old=get(doc,k,s),parts=old.length>1?str.split(','
   doc.vals[k].splice(s*old.length,old.length,...next);persist();return''}
 function card(k){const s=+$('slot').value,i=info(k),v=show(get(doc,k,s)),c=el('div','card');
   if(!same(doc.vals[k],orig.vals[k]))c.classList.add('ch');
-  const h=el('div','row');h.append(el('strong','',i.l),el('span','badge '+i.t,i.n),el('span','code',k));c.append(h);
+  const h=el('div','row');h.append(el('strong','',i.l),el('span','badge '+i.t,i.n),el('span','code',k));c.append(h);if(i.h)c.append(el('p','',i.h));if(i.m&&Object.keys(i.m).length)c.append(el('p','','Known values: '+Object.entries(i.m).map(([a,b])=>a+' = '+b).join('; ')));
   let f;if(i.o){f=el('select');for(const[val,lab]of i.o)f.add(new Option(lab+'  ['+val+']',val));if(!i.o.some(o=>String(o[0])===v))f.add(new Option('Value '+v,v));f.value=v}else{f=el('input');f.value=v}
   f.setAttribute('aria-label',i.l+' '+k);
   f.onchange=()=>{const e=setVal(k,s,f.value);if(e){$('status').textContent=e;f.value=v;f.setCustomValidity(e);f.reportValidity();f.setCustomValidity('')}else render()};
@@ -728,7 +739,22 @@ function render(){const v=$('view').value,q=$('q').value.trim().toLowerCase();
   $('list').replaceChildren(el('p','',ks.length+' setting'+(ks.length===1?'':'s')+(q?' matching':'')),...ks.map(card))}
 async function read(input,fn){const f=input.files[0];if(!f)return;try{fn(await f.text())}catch(e){$('status').textContent='Could not load: '+e.message}input.value=''}
 $('open').onchange=e=>read(e.target,t=>{load(t);persist()});
-$('cmp').onchange=e=>read(e.target,t=>{other=parse(t);$('view').querySelector('[value=cmp]').hidden=false;$('view').value='cmp';$('q').value='';render()});
+$('cmp').onchange=e=>read(e.target,t=>{other=parse(t);$('view').querySelector('[value=cmp]').hidden=false;$('view').value='cmp';$('q').value='';wizard();render()});
+function wizard(){const out=[];if(other)for(let s=1;s<7;s++){
+  const ks=doc.keys.filter(k=>isSlotted(k)&&other.vals[k]&&other.vals[k].length===orig.vals[k].length&&!same(get(orig,k,s),get(other,k,s)));
+  if(!ks.length)continue;const box=el('div','card');box.append(el('strong','',slotName(s)+': '+ks.length+' code'+(ks.length>1?'s':'')+' changed'));
+  if(ks.length>3)box.append(el('p','guess','Many codes changed. Tick only those that belong to your change.'));
+  const checks=ks.map(k=>{const l=el('label','row'),c=el('input');c.type='checkbox';c.checked=ks.length===1;l.append(c,el('span','',k+' ('+info(k).l+'): '+show(get(orig,k,s))+' → '+show(get(other,k,s))));box.append(l);return[k,c]});
+  const mk=p=>{const i=el('input');i.placeholder=p;i.setAttribute('aria-label',p+' for '+slotName(s));return i};
+  const n=mk('Setting name'),a=mk('Old value means'),b=mk('New value means'),go=el('button','','Save'),r=el('div','row'),note=el('span');
+  go.onclick=()=>{const sel=checks.filter(x=>x[1].checked).map(x=>x[0]),t=n.value.trim();if(!t||!sel.length){note.textContent='Enter a name and tick a code.';return}
+    for(const k of sel){mine[k]=t;if(sel.length===1&&per(k)===1){const m=learned[k]||(learned[k]={});if(a.value.trim())m[get(orig,k,s)[0]]=a.value.trim();if(b.value.trim())m[get(other,k,s)[0]]=b.value.trim()}}
+    store.set('q3labels',mine);store.set('q3values',learned);note.textContent='Saved for '+sel.join(', ');render()};
+  r.append(n,a,b,go,note);box.append(r);out.push(box)}
+  $('wiz').replaceChildren(...(out.length?out:[el('p','','No profile differences found against the baseline.')]))}
+const labelData=()=>{const o={labels:{...shared.labels,...mine},values:{...shared.values}};for(const k in learned)o.values[k]={...o.values[k],...learned[k]};return o};
+$('lload').onchange=e=>read(e.target,t=>{const j=JSON.parse(t);if(!j.labels)throw Error('Not a labels file');Object.assign(mine,j.labels);for(const k in j.values||{})learned[k]={...learned[k],...j.values[k]};store.set('q3labels',mine);store.set('q3values',learned);if(doc)render();$('status').textContent='Labels loaded.'});
+$('lsave').onclick=async()=>{const text=JSON.stringify(labelData(),null,2);try{const d=await dl;if(d)await d.save({filename:'labels.json',data:text});else{const a=el('a');a.href=URL.createObjectURL(new Blob([text]));a.download='labels.json';a.click()}}catch(e){$('status').textContent='Labels not saved.'}};
 $('slot').onchange=()=>{slots();render()};$('view').onchange=render;$('q').oninput=render;
 $('ren').onclick=()=>{const s=+$('slot').value,n=$('pname').value.trim();if(n.length<3||n.length>10){$('status').textContent='Name must be 3–10 characters.';return}doc.vals[NAMEKEYS[s-1]][0]=n;persist();slots();$('status').textContent='Renamed to '+n}
 function arm(b,label,fn){let t;b.onclick=()=>{if(b.dataset.a){clearTimeout(t);delete b.dataset.a;b.textContent=label;fn()}else{b.dataset.a=1;b.textContent='Tap again to confirm';t=setTimeout(()=>{delete b.dataset.a;b.textContent=label},4000)}}}
@@ -748,5 +774,6 @@ $('save').onclick=async()=>{const text=serialize(doc),m=$('msg');try{const d=awa
   else m.textContent='Download is unavailable in this view. Use Copy file text, or open the page in a desktop browser.'}
   catch(e){m.textContent=e.code==='declined'?'Download cancelled.':'Download failed: '+(e.code||e.message)}};
 $('copytext').onclick=async()=>{try{await navigator.clipboard.writeText(serialize(doc));$('msg').textContent='Copied. Paste into a plain-text file named settings.lcs.'}catch(e){$('msg').textContent='Copy was blocked here.'}};
+if(location.protocol.startsWith('http')&&!window.claude)fetch('labels.json').then(r=>r.ok?r.json():null).then(j=>{if(j){shared={labels:j.labels||{},values:j.values||{}};if(doc)render()}}).catch(()=>{});
 const saved=store.get('q3file');if(saved){try{load(saved.o,saved.c)}catch(e){}}
 </script></body></html>
